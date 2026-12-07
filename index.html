@@ -124,6 +124,22 @@
   .set input:disabled, .set select:disabled { color: var(--muted); border-bottom-color: var(--muted); }
   .btns { display: flex; gap: 12px; flex: 1 1 200px; }
   .btns button { flex: 1; }
+  /* scroll pickers for minutes and seconds */
+  .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+  .lab { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .12em; }
+  .wheelBox { position: relative; }
+  .wheelBox::after { content: ""; position: absolute; left: 0; right: 0; top: 44px; height: 44px; pointer-events: none;
+                     border: 2px solid var(--fg); border-radius: 12px; }
+  .wheel { height: 132px; overflow-y: auto; scroll-snap-type: y mandatory; padding: 44px 0; overscroll-behavior: contain;
+           scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .wheel::-webkit-scrollbar { display: none; }
+  .wheel:focus, .wheel:focus-visible { outline: none; }
+  .wheel .opt { display: block; width: 100%; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: transparent;
+                color: var(--muted); font: inherit; font-size: 1.4rem; font-weight: 600; letter-spacing: 0; text-transform: none;
+                scroll-snap-align: center; }
+  .wheel .opt.sel { color: var(--fg); }
+  .wheel.off { opacity: .5; pointer-events: none; }
+
   /* homepage: search, create, list */
   .home { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
   .home h1 { text-align: center; }
@@ -172,8 +188,8 @@
   <div class="bottom">
   <section class="controls" id="controls" hidden>
     <div class="set" id="setBox">
-      <label>Minutes<input type="number" id="min" min="0" max="180" step="1" value="5" inputmode="numeric"></label>
-      <label>Seconds<select id="sec"><option>0</option><option>15</option><option>30</option><option>45</option></select></label>
+      <div class="field"><span class="lab">Minutes</span><div class="wheelBox"><div class="wheel" id="min" role="listbox" aria-label="Minutes"></div></div></div>
+      <div class="field"><span class="lab">Seconds</span><div class="wheelBox"><div class="wheel" id="sec" role="listbox" aria-label="Seconds"></div></div></div>
     </div>
     <div class="btns">
       <button type="button" id="pause" class="outline" hidden>Pause</button>
@@ -207,6 +223,60 @@ const firebaseConfig = {
   var timeEl = $("time"), statusEl = $("status"), displayEl = $("display"), controlsEl = $("controls");
   var shakerEl = $("shaker"), bannerEl = $("banner"), syncEl = $("syncing");
   var minEl = $("min"), secEl = $("sec"), goBtn = $("go"), pauseBtn = $("pause"), hintEl = $("hint"), setBox = $("setBox");
+  var MINUTES = []; for (var mi = 1; mi <= 60; mi++) MINUTES.push(mi);
+  makeWheel(minEl, MINUTES, 5); makeWheel(secEl, [0, 15, 30, 45], 0);
+
+  // A scroll picker: buttons in a snapping column. It behaves like an input: .value, .disabled and a "change" event.
+  var ITEM = 44;
+  function makeWheel(el, values, start) {
+    var idx = Math.max(0, values.indexOf(start)), busy = false, prog = false, settle = null;
+    values.forEach(function (v, i) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "opt"; b.textContent = v; b.tabIndex = -1; b.setAttribute("role", "option");
+      b.addEventListener("click", function () { el.scrollTo({ top: i * ITEM, behavior: "smooth" }); });
+      el.appendChild(b);
+    });
+    el.tabIndex = 0;
+    function mark(j) {
+      Array.prototype.forEach.call(el.children, function (c, i) { c.classList.toggle("sel", i === j); c.setAttribute("aria-selected", i === j ? "true" : "false"); });
+    }
+    function place() { prog = true; el.scrollTop = idx * ITEM; setTimeout(function () { prog = false; }, 250); }
+    el.refresh = function () { if (el.offsetParent && !busy && Math.abs(el.scrollTop - idx * ITEM) > 1) place(); };
+    el.isBusy = function () { return busy; };
+    el.addEventListener("scroll", function () {
+      if (prog) return;
+      busy = true;
+      mark(Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM))));
+      clearTimeout(settle);
+      settle = setTimeout(function () {
+        var j = Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM)));
+        busy = false; mark(idx = j === idx ? idx : j);
+        if (j !== lastSent) { lastSent = j; el.dispatchEvent(new Event("change")); }
+      }, 120);
+    });
+    var lastSent = idx;
+    el.addEventListener("keydown", function (e) {
+      var d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      el.scrollTo({ top: Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM) + d)) * ITEM, behavior: "smooth" });
+    });
+    Object.defineProperty(el, "value", {
+      get: function () { return String(values[idx]); },
+      set: function (v) {
+        var n = parseInt(v, 10), best = 0;
+        values.forEach(function (x, i) { if (Math.abs(x - n) < Math.abs(values[best] - n)) best = i; });
+        idx = lastSent = best; mark(idx);
+        if (el.offsetParent) place();
+      }
+    });
+    Object.defineProperty(el, "disabled", {
+      get: function () { return el.classList.contains("off"); },
+      set: function (d) { el.classList.toggle("off", !!d); }
+    });
+    mark(idx);
+    return el;
+  }
 
   var SOUND_HINT = "Tap anywhere on this page once so your device allows sound.";
   var timerRef = null, state = null, offset = 0, canWrite = true, connected = false, unlocked = false, ready = false, myId = null;
@@ -467,6 +537,7 @@ const firebaseConfig = {
     pauseBtn.disabled = pending > 0;
     minEl.disabled = secEl.disabled = hold;
     setHint(); updateControls();
+    minEl.refresh(); secEl.refresh();
 
     // Green flash when a timer starts or resumes. It shows on every device, so everyone knows it really started.
     if (state.running && pending === 0 && state.updatedAt && state.updatedAt !== flashedFor) {
@@ -484,7 +555,7 @@ const firebaseConfig = {
     if (!active && !done) { document.body.classList.remove("flash"); bannerEl.hidden = true; }
     if (!state.running) document.body.classList.remove("go");
 
-    if (state.durationMs !== syncedDuration && document.activeElement !== minEl && document.activeElement !== secEl) {
+    if (state.durationMs !== syncedDuration && !minEl.isBusy() && !secEl.isBusy()) {
       syncedDuration = state.durationMs;
       var total = Math.round(state.durationMs / 1000);
       minEl.value = Math.floor(total / 60);
@@ -535,7 +606,7 @@ const firebaseConfig = {
              remainingMs: o.remainingMs, owner: o.owner || "", runId: o.runId || 0, updatedAt: now() };
   }
   function duration() {
-    var m = Math.max(0, Math.min(180, parseInt(minEl.value, 10) || 0));
+    var m = Math.max(1, Math.min(60, parseInt(minEl.value, 10) || 1));
     return (m * 60 + parseInt(secEl.value, 10)) * 1000;
   }
   function onSetting() {
@@ -546,7 +617,7 @@ const firebaseConfig = {
       save(timerDoc({ durationMs: d, remainingMs: d }));
     }, 400);
   }
-  minEl.addEventListener("input", onSetting);
+  minEl.addEventListener("change", onSetting);
   secEl.addEventListener("change", onSetting);
 
   goBtn.addEventListener("click", function () {
