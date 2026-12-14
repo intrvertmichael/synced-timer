@@ -529,19 +529,21 @@ const firebaseConfig = {
     var rem = remaining(state), done = isDone(state), active = activeRun(state), paused = isPaused(state), hold = holding(state);
     timeEl.textContent = fmt(rem);
     if (timeEl.textContent.length !== fitLen) fit();
-    document.body.classList.toggle("done", done);
-    if (done) {
+    // The red "Time is up" screen stays for 30 seconds, then the page goes back to just the pickers.
+    var shown = done && now() - state.endAt < 30000;
+    document.body.classList.toggle("done", shown);
+    if (shown) {
       document.body.classList.remove("flash");
       if (!doneShown) { doneShown = true; showBanner("Time is up", true); }   // shown once, then it goes away; the page stays red
     } else if (doneShown) { bannerEl.hidden = true; doneShown = false; }
     statusEl.textContent = paused ? "Paused" : "";
-    var idle = !hold && !done;                        // the big clock only shows once a timer has started
+    var idle = !hold && !shown;                        // the big clock only shows once a timer has started
     if (document.body.classList.contains("idle") !== idle) {
       document.body.classList.toggle("idle", idle);
       if (idle) document.body.classList.remove("compact"); else fit();
     }
 
-    goBtn.textContent = hold ? "Stop" : (done ? "Start again" : "Start");
+    goBtn.textContent = hold ? "Stop" : (shown ? "Start again" : "Start");
     pauseBtn.textContent = paused ? "Resume" : "Pause";
     goBtn.disabled = pending > 0 || (hold && !mine(state));   // also off while a change is being sent
     pauseBtn.disabled = pending > 0;
