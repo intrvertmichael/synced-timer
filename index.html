@@ -297,6 +297,7 @@ const firebaseConfig = {
   function fmt(ms) { var s = Math.ceil(ms / 1000); return pad(Math.floor(s / 60)) + ":" + pad(s % 60); }
   function remaining(s) { return s.running ? Math.max(0, s.endAt - now()) : (s.paused ? s.remainingMs : s.durationMs); }
   function isDone(s) { return s.running && s.endAt <= now(); }
+  function redScreen(s) { return !!s && isDone(s) && now() - s.endAt < 30000; }   // "Time is up" shows for 30 seconds
   function activeRun(s) { return s && s.running && !isDone(s); }
   function isPaused(s) { return !!(s && s.paused && !s.running); }
   // A timer holds the controls while it runs or is paused. A pause older than an hour is ignored so nobody stays locked out.
@@ -465,7 +466,7 @@ const firebaseConfig = {
   function updateControls() {
     var hold = holding(state);
     controlsEl.hidden = !state || !ready || !canWrite || (hold && !mine(state));
-    setBox.hidden = !!hold;
+    setBox.hidden = !!hold || redScreen(state);       // no pickers while the screen is red
     pauseBtn.hidden = !(hold && mine(state));
   }
   // Size the digits: 80% of the page width, but small enough that the timer and the controls under it
@@ -530,7 +531,7 @@ const firebaseConfig = {
     timeEl.textContent = fmt(rem);
     if (timeEl.textContent.length !== fitLen) fit();
     // The red "Time is up" screen stays for 30 seconds, then the page goes back to just the pickers.
-    var shown = done && now() - state.endAt < 30000;
+    var shown = redScreen(state);
     document.body.classList.toggle("done", shown);
     if (shown) {
       document.body.classList.remove("flash");
