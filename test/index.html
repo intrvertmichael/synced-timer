@@ -154,6 +154,8 @@
   .st h3 span { display: block; font-weight: 400; opacity: .75; }
   .kids { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .kid { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .85rem; font-weight: 600; }
+  .rotate { width: 100%; max-width: 900px; margin: 0 auto; display: flex; gap: 12px; }
+  .rotate button { flex: 1; min-height: 44px; padding: 8px 14px; font-size: .85rem; }
   .kid img { width: clamp(40px, 7vw, 72px); height: clamp(40px, 7vw, 72px); border-radius: 50%; object-fit: cover; background: #fff; display: block; }
 
   /* homepage: search, create, list */
@@ -203,6 +205,10 @@
 
   <div class="bottom">
   <section class="stations" id="stations" aria-label="Stations" hidden></section>
+  <div class="rotate" id="rotate" hidden>
+    <button type="button" class="outline" id="rotBack">&larr; Rotate back</button>
+    <button type="button" class="outline" id="rotNext">Rotate forward &rarr;</button>
+  </div>
   <section class="controls" id="controls" hidden>
     <div class="set" id="setBox">
       <div class="field"><span class="lab">Minutes</span><div class="wheelBox"><div class="wheel" id="min" role="listbox" aria-label="Minutes"></div></div></div>
@@ -253,7 +259,7 @@ const firebaseConfig = {
   // Group g is at station (g + round) mod 3: group 1 goes 1, 2, 3; group 2 goes 2, 3, 1; group 3 goes 3, 1, 2.
   // When time is up, the board already shows the next round, so everyone can see where to go.
   function roundOf(s) { return ((s && s.round) || 0) + (s && isDone(s) ? 1 : 0); }
-  var stationsEl = $("stations"), shownRound = -1;
+  var stationsEl = $("stations"), rotateEl = $("rotate"), shownRound = -1;
   function renderStations(round) {
     if (round === shownRound) return;
     shownRound = round;
@@ -562,7 +568,7 @@ const firebaseConfig = {
     if (!curKey) return;
     if (timeEl.textContent.length !== fitLen) fit(); else fitIfNeeded();
     if (!state) {
-      stationsEl.hidden = true;
+      stationsEl.hidden = true; rotateEl.hidden = true;
       document.body.classList.remove("done", "idle");
       timeEl.textContent = "--:--";
       if (connected) statusEl.textContent = "Setting up the timer";   // deleted, or a wrong link
@@ -583,6 +589,8 @@ const firebaseConfig = {
     } else if (doneShown) { bannerEl.hidden = true; doneShown = false; }
     statusEl.textContent = paused ? "Paused" : "";
     var idle = !hold && !shown;                        // the big clock only shows once a timer has started
+    rotateEl.hidden = !(idle && ready && canWrite && myId);       // switch the groups by hand, only before a timer starts
+    $("rotBack").disabled = $("rotNext").disabled = pending > 0;
     if (document.body.classList.contains("idle") !== idle) {
       document.body.classList.toggle("idle", idle);
       if (idle) document.body.classList.remove("compact"); else fit();
@@ -659,7 +667,7 @@ const firebaseConfig = {
   }
   // Every write carries the same fields. updatedAt is server time; runId stays the same through pause and resume.
   function timerDoc(o) {
-    return { name: state.name, createdBy: state.createdBy, createdAt: state.createdAt, round: roundOf(state), durationMs: o.durationMs, endAt: o.endAt || 0, running: !!o.running, paused: !!o.paused,
+    return { name: state.name, createdBy: state.createdBy, createdAt: state.createdAt, round: o.round !== undefined ? o.round : roundOf(state), durationMs: o.durationMs, endAt: o.endAt || 0, running: !!o.running, paused: !!o.paused,
              remainingMs: o.remainingMs, owner: o.owner || "", runId: o.runId || 0, updatedAt: now() };
   }
   function duration() {
@@ -689,6 +697,14 @@ const firebaseConfig = {
       save(timerDoc({ durationMs: d, endAt: now() + d, running: true, remainingMs: d, owner: myId, runId: now() }));
     }
   });
+
+  function rotate(d) {
+    if (!timerRef || !myId || pending > 0 || !state || holding(state) || redScreen(state)) return;
+    clearTimeout(debounce);
+    save(timerDoc({ durationMs: state.durationMs, remainingMs: state.durationMs, round: (roundOf(state) + d + 3) % 3 }));
+  }
+  $("rotBack").addEventListener("click", function () { rotate(-1); });
+  $("rotNext").addEventListener("click", function () { rotate(1); });
 
   pauseBtn.addEventListener("click", function () {
     if (!timerRef || !myId || pending > 0 || !holding(state) || !mine(state)) return;
