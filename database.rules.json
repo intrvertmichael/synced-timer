@@ -10,6 +10,7 @@
         "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40 && newData.val().matches(/^[A-Za-z0-9]+([ -][A-Za-z0-9]+)*$/)" },
         "createdBy": { ".validate": "newData.isString() && newData.val().length <= 64" },
         "createdAt": { ".validate": "newData.isNumber()" },
+        "round": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
         "durationMs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10800000" },
         "remainingMs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10800000" },
         "endAt": { ".validate": "newData.isNumber()" },

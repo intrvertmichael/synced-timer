@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Synced Timers (test)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600&display=swap">
+<style>
+  html { margin: 0; } body { margin: 0; }
+  /* Layout: black and white only. One big countdown inside a thin frame, controls underneath.
+     Orange is used only for the halfway and 1-minute flash, red only when time is up. */
+  :root {
+    --bg: #ffffff;
+    --fg: #000000;
+    --muted: #666666;
+    --orange: #ff7a00;
+    --red: #d40000;
+    --green: #00ff2a;
+    --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-time: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  }
+  /* Always white with black text, whatever the viewer's theme. */
+  :root { color-scheme: light; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* stop phones from enlarging the digits */
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-body); font-size: 16px; line-height: 1.4;
+    padding-block: 32px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  main {
+    max-width: none; margin: 0 auto; display: grid; grid-template-rows: 1fr auto 1fr;
+    min-height: calc(100vh - 64px); min-height: calc(100dvh - 64px);
+  }
+  /* Zero-height row so the controls never push the timer off center; they hang below it. */
+  .bottom { grid-row: 3; align-self: start; height: 0; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+  .bottom > * { position: relative; top: 56px; }
+  /* Short screens (a phone on its side): the timer and its controls are centered together as one group instead. */
+  body.compact main { grid-template-rows: 1fr auto auto 1fr; }
+  body.compact .bottom { height: auto; margin-top: 28px; }
+  body.compact .bottom > * { top: 0; }
+  h1 { font-family: var(--font-time); font-weight: 600; font-size: 1.6rem; letter-spacing: .12em; text-transform: uppercase; margin: 0; }
+
+  .display { grid-row: 2; position: relative; min-width: 0; padding: 24px 16px; text-align: center; }
+  .time {
+    font-family: var(--font-time); font-weight: 600; font-size: 20vw;   /* JS sets the exact size so the digits fill 80% of the page width */
+    display: inline-block; white-space: nowrap;
+    line-height: 1; font-variant-numeric: tabular-nums;
+  }
+  .status { position: absolute; left: 0; right: 0; top: 100%; font-size: 1rem; text-transform: uppercase; letter-spacing: .14em; opacity: .7; }
+
+  /* orange flash at the halfway and 1-minute points */
+  body.flash { animation: flashOrange .7s ease-in-out 3; }
+  @keyframes flashOrange {
+    0%, 100% { background: var(--bg); color: var(--fg); }
+    50% { background: var(--orange); color: #000; }
+  }
+  /* the whole page flashes green when a timer starts (or resumes), on every device */
+  body.go { animation: flashGreen .8s ease-in-out 1; }
+  @keyframes flashGreen {
+    0%, 100% { background: var(--bg); color: var(--fg); }
+    50% { background: var(--green); color: #000; }
+  }
+  /* red when time is up */
+  body.done { --bg: var(--red); --fg: #ffffff; --muted: #ffd9d9; }
+  body.done .status { opacity: 1; font-weight: 600; }
+  .status:empty { display: none; }
+
+  /* a small shake every time a sound plays */
+  .shaker.shake { animation: shake .3s ease-in-out; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-7px); }
+    40% { transform: translateX(7px); }
+    60% { transform: translateX(-4px); }
+    80% { transform: translateX(4px); }
+  }
+
+  /* notification sitting on the top edge of the timer */
+  .banner {
+    position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%); z-index: 2;
+    background: var(--orange); color: #000; border: 2px solid #000;
+    padding: 8px 20px; border-radius: 12px; font-weight: 600; font-size: 1.2rem; text-transform: uppercase; letter-spacing: .08em;
+    white-space: nowrap; max-width: 100%;
+    animation: bannerIn .25s ease-out;
+  }
+  /* gray box in the same spot while a start/stop is being sent to the server */
+  .syncing {
+    position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%); z-index: 3;
+    background: #e6e6e6; color: #000; border: 2px solid #bdbdbd;
+    padding: 8px 20px; border-radius: 12px; font-weight: 600; font-size: 1.2rem; text-transform: uppercase; letter-spacing: .08em;
+    white-space: nowrap; max-width: 100%;
+  }
+  .banner.red { background: var(--red); color: #fff; border-color: #fff; }
+  @keyframes bannerIn { from { opacity: 0; transform: translate(-50%, -30%); } to { opacity: 1; transform: translate(-50%, -50%); } }
+  @media (max-width: 480px) { .syncing { white-space: normal; text-align: center; font-size: 1rem; width: calc(100% - 24px); } .banner { white-space: normal; text-align: center; font-size: 1rem; width: calc(100% - 24px); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.flash { animation: none; background: var(--orange); color: #000; }
+    .shaker.shake { animation: none; }
+    body.go { animation: none; background: var(--green); color: #000; }
+    .banner { animation: none; }
+  }
+
+  button {
+    font: inherit; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; cursor: pointer;
+    padding: 12px 22px; min-height: 48px; border: 2px solid var(--fg); border-radius: 14px;
+    background: var(--fg); color: var(--bg);
+  }
+  button.outline { background: transparent; color: var(--fg); }
+  button:disabled { background: transparent; color: var(--muted); border-color: var(--muted); cursor: not-allowed; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--fg); outline-offset: 3px; }
+
+  .controls { width: 100%; max-width: 900px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 16px; align-items: end; }
+  .set { display: flex; gap: 16px; flex: 1 1 220px; min-width: 0; }
+  .set label { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .12em; flex: 1; min-width: 0; }
+  .set input, .set select {
+    font: inherit; font-size: 1.4rem; color: var(--fg); background: transparent; border-radius: 0;
+    border: 0; border-bottom: 2px solid var(--fg); padding: 6px 2px; min-height: 48px; width: 100%;
+  }
+  .set input:disabled, .set select:disabled { color: var(--muted); border-bottom-color: var(--muted); }
+  .btns { display: flex; gap: 12px; flex: 1 1 200px; }
+  .btns button { flex: 1; }
+  /* scroll pickers for minutes and seconds */
+  .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+  .lab { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .12em; }
+  .wheelBox { position: relative; }
+  .wheelBox::after { content: ""; position: absolute; left: 0; right: 0; top: 44px; height: 44px; pointer-events: none;
+                     border: 2px solid var(--fg); border-radius: 12px; }
+  .wheel { height: 132px; overflow-y: auto; scroll-snap-type: y mandatory; padding: 44px 0; overscroll-behavior: contain;
+           scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .wheel::-webkit-scrollbar { display: none; }
+  .wheel:focus, .wheel:focus-visible { outline: none; }
+  .wheel .opt { display: block; width: 100%; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: transparent;
+                color: var(--muted); font: inherit; font-size: 1.4rem; font-weight: 600; letter-spacing: 0; text-transform: none;
+                scroll-snap-align: center; }
+  .wheel .opt.sel { color: var(--fg); }
+  /* nothing running: no big clock, just the pickers and Start, centered */
+  body.idle .display { display: none; }
+  body.idle main { grid-template-rows: 1fr auto 1fr; }
+  body.idle .bottom { grid-row: 2; height: auto; }
+  body.idle .bottom > * { top: 0; }
+  .wheel.off { opacity: .5; pointer-events: none; }
+
+  /* stations board: which students are at which station right now */
+  .stations { width: 100%; max-width: 900px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .st { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; min-width: 0; }
+  .st h3 { margin: 0; font-size: .8rem; line-height: 1.25; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; }
+  .st h3 span { display: block; font-weight: 400; opacity: .75; }
+  .kids { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .kid { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .85rem; font-weight: 600; }
+  .kid img { width: clamp(40px, 7vw, 72px); height: clamp(40px, 7vw, 72px); border-radius: 50%; object-fit: cover; background: #fff; display: block; }
+
+  /* homepage: search, create, list */
+  .home { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  .home h1 { text-align: center; }
+  .about { text-align: center; color: var(--muted); margin: -8px 0 0; font-size: 1rem; }
+  .home input {
+    font: inherit; font-size: 1.2rem; color: var(--fg); background: transparent; width: 100%; min-width: 0;
+    padding: 12px 16px; min-height: 48px; border: 2px solid var(--fg); border-radius: 14px;
+  }
+  .create { display: flex; flex-wrap: wrap; gap: 12px; }
+  .create button { flex: 1 1 100%; overflow-wrap: anywhere; }
+  .msg { color: var(--muted); margin: 0; min-height: 1.4em; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #ddd; padding: 4px 0; }
+  .list a.name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 1.4rem; color: var(--fg); text-decoration: none; padding: 10px 0; }
+  .list .tag { color: var(--muted); text-transform: uppercase; letter-spacing: .1em; font-size: .85rem; }
+  .list button { min-height: 40px; padding: 6px 14px; font-size: .85rem; }
+  .back { position: fixed; top: 10px; left: max(16px, env(safe-area-inset-left, 0px)); z-index: 5; color: var(--fg); opacity: .7;
+          text-decoration: none; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; font-size: .9rem; padding: 8px 0; }
+  .hint { max-width: 900px; margin: 0 auto; color: var(--muted); font-size: .95rem; margin: 0; }
+</style>
+</head>
+<body>
+<section class="home" id="home" hidden>
+  <h1>Synced Timers</h1>
+  <p class="about">Countdown timers that everyone shares. Anyone who opens a timer sees the same time, live, on every device. Type a name to find a timer or create a new one.</p>
+  <form class="create" id="createForm">
+    <input type="text" id="search" placeholder="Search or name a new timer" aria-label="Search timers or name a new timer" maxlength="40" autocomplete="off">
+    <button type="submit" id="createBtn" hidden>Create</button>
+  </form>
+  <p class="msg" id="msg" role="status"></p>
+  <ul class="list" id="list"></ul>
+  <p class="msg" id="empty" role="status"></p>
+</section>
+
+<a class="back" id="back" href="#/" hidden>&larr; Timers</a>
+<main id="timerView" hidden>
+  <section class="display" id="display" aria-label="Countdown">
+    <div class="banner" id="banner" role="alert" hidden></div>
+    <div class="syncing" id="syncing" role="status" hidden>Syncing</div>
+    <div class="shaker" id="shaker">
+      <div class="time" id="time">--:--</div>
+      <div class="status" id="status" role="status">Connecting</div>
+    </div>
+  </section>
+
+  <div class="bottom">
+  <section class="stations" id="stations" aria-label="Stations" hidden></section>
+  <section class="controls" id="controls" hidden>
+    <div class="set" id="setBox">
+      <div class="field"><span class="lab">Minutes</span><div class="wheelBox"><div class="wheel" id="min" role="listbox" aria-label="Minutes"></div></div></div>
+      <div class="field"><span class="lab">Seconds</span><div class="wheelBox"><div class="wheel" id="sec" role="listbox" aria-label="Seconds"></div></div></div>
+    </div>
+    <div class="btns">
+      <button type="button" id="pause" class="outline" hidden>Pause</button>
+      <button type="button" id="go">Start</button>
+    </div>
+  </section>
+
+  <p class="hint" id="hint"></p>
+  </div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getDatabase, ref, onValue, set, remove } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+// Firebase web settings. These identify the project and are safe to be public; the database rules protect the data.
+const firebaseConfig = {
+  apiKey: "AIzaSyBFdLUFw8mF_PH_ON_g1yCY0tBS7brvPI8",
+  authDomain: "synced-timer-7d8a5.firebaseapp.com",
+  databaseURL: "https://synced-timer-7d8a5-default-rtdb.firebaseio.com",   // check this against your Realtime Database page
+  projectId: "synced-timer-7d8a5",
+  storageBucket: "synced-timer-7d8a5.firebasestorage.app",
+  messagingSenderId: "191256256433",
+  appId: "1:191256256433:web:86a2c019c7d6e9f6396790"
+};
+
+(function () {
+
+  var $ = function (id) { return document.getElementById(id); };
+  var timeEl = $("time"), statusEl = $("status"), displayEl = $("display"), controlsEl = $("controls");
+  var shakerEl = $("shaker"), bannerEl = $("banner"), syncEl = $("syncing");
+  var minEl = $("min"), secEl = $("sec"), goBtn = $("go"), pauseBtn = $("pause"), hintEl = $("hint"), setBox = $("setBox");
+  var MINUTES = []; for (var mi = 1; mi <= 60; mi++) MINUTES.push(mi);
+  makeWheel(minEl, MINUTES, 5); makeWheel(secEl, [0, 15, 30, 45], 0);
+
+  // Student groups and stations. Each time a timer goes off, every group moves on to the next station.
+  var STATIONS = [["Ms. Irene", "Rethink Group"], ["Mr. Mike", "Learning Group"], ["Ms. Juana", "Practice Group"]];
+  var GROUPS = [
+    [["Naquel", "naquel"], ["Nalani", "nalani"], ["King", "king"]],
+    [["Uriel", "uriel"], ["Hendrick", "hendrick"]],
+    [["Khalil", "khalil"], ["Theo", "theo"], ["Bintou", "bintou"]]
+  ];
+  // Group g is at station (g + round) mod 3: group 1 goes 1, 2, 3; group 2 goes 2, 3, 1; group 3 goes 3, 1, 2.
+  // When time is up, the board already shows the next round, so everyone can see where to go.
+  function roundOf(s) { return ((s && s.round) || 0) + (s && isDone(s) ? 1 : 0); }
+  var stationsEl = $("stations"), shownRound = -1;
+  function renderStations(round) {
+    if (round === shownRound) return;
+    shownRound = round;
+    stationsEl.textContent = "";
+    STATIONS.forEach(function (st, i) {
+      var g = (((i - round) % 3) + 3) % 3;
+      var box = document.createElement("div"), h = document.createElement("h3"), kids = document.createElement("div");
+      box.className = "st"; kids.className = "kids";
+      h.textContent = st[0]; var sub = document.createElement("span"); sub.textContent = st[1]; h.appendChild(sub);
+      GROUPS[g].forEach(function (k) {
+        var kid = document.createElement("div"), img = document.createElement("img"), nm = document.createElement("span");
+        kid.className = "kid"; img.src = "photos/" + k[1] + ".png"; img.alt = ""; nm.textContent = k[0];
+        kid.appendChild(img); kid.appendChild(nm); kids.appendChild(kid);
+      });
+      box.appendChild(h); box.appendChild(kids); stationsEl.appendChild(box);
+    });
+    fit();
+  }
+
+  // A scroll picker: buttons in a snapping column. It behaves like an input: .value, .disabled and a "change" event.
+  var ITEM = 44;
+  function makeWheel(el, values, start) {
+    var idx = Math.max(0, values.indexOf(start)), busy = false, prog = false, settle = null;
+    values.forEach(function (v, i) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "opt"; b.textContent = v; b.tabIndex = -1; b.setAttribute("role", "option");
+      b.addEventListener("click", function () { el.scrollTo({ top: i * ITEM, behavior: "smooth" }); });
+      el.appendChild(b);
+    });
+    el.tabIndex = 0;
+    function mark(j) {
+      Array.prototype.forEach.call(el.children, function (c, i) { c.classList.toggle("sel", i === j); c.setAttribute("aria-selected", i === j ? "true" : "false"); });
+    }
+    function place() { prog = true; el.scrollTop = idx * ITEM; setTimeout(function () { prog = false; }, 250); }
+    el.refresh = function () { if (el.offsetParent && !busy && Math.abs(el.scrollTop - idx * ITEM) > 1) place(); };
+    el.isBusy = function () { return busy; };
+    el.addEventListener("scroll", function () {
+      if (prog) return;
+      busy = true;
+      mark(Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM))));
+      clearTimeout(settle);
+      settle = setTimeout(function () {
+        var j = Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM)));
+        busy = false; mark(idx = j === idx ? idx : j);
+        if (j !== lastSent) { lastSent = j; el.dispatchEvent(new Event("change")); }
+      }, 120);
+    });
+    var lastSent = idx;
+    el.addEventListener("keydown", function (e) {
+      var d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      el.scrollTo({ top: Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM) + d)) * ITEM, behavior: "smooth" });
+    });
+    Object.defineProperty(el, "value", {
+      get: function () { return String(values[idx]); },
+      set: function (v) {
+        var n = parseInt(v, 10), best = 0;
+        values.forEach(function (x, i) { if (Math.abs(x - n) < Math.abs(values[best] - n)) best = i; });
+        idx = lastSent = best; mark(idx);
+        if (el.offsetParent) place();
+      }
+    });
+    Object.defineProperty(el, "disabled", {
+      get: function () { return el.classList.contains("off"); },
+      set: function (d) { el.classList.toggle("off", !!d); }
+    });
+    mark(idx);
+    return el;
+  }
+
+  var SOUND_HINT = "Tap anywhere on this page once so your device allows sound.";
+  var timerRef = null, state = null, offset = 0, canWrite = true, connected = false, unlocked = false, ready = false, myId = null;
+  var ctx = null, alarm = null, alarmedFor = 0, cued = {}, syncedDuration = -1, debounce = null;
+  var pending = 0, syncTimer = null, syncMsgTimer = null, errMsg = "", flashedFor = 0, goTimer = null, doneShown = false;
+  var flashTimer = null, bannerTimer = null;
+  var curKey = null, timers = null, gen = 0, db = null, creating = false, lastSig = null;
+  var homeEl = $("home"), viewEl = $("timerView"), backEl = $("back"), searchEl = $("search");
+  var createBtn = $("createBtn"), createForm = $("createForm"), msgEl = $("msg"), listEl = $("list"), emptyEl = $("empty");
+
+  function now() { return Date.now() + offset; }   // server time, so every device agrees
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function fmt(ms) { var s = Math.ceil(ms / 1000); return pad(Math.floor(s / 60)) + ":" + pad(s % 60); }
+  function remaining(s) { return s.running ? Math.max(0, s.endAt - now()) : (s.paused ? s.remainingMs : s.durationMs); }
+  function isDone(s) { return s.running && s.endAt <= now(); }
+  function redScreen(s) { return !!s && isDone(s) && now() - s.endAt < 30000; }   // "Time is up" shows for 30 seconds
+  function activeRun(s) { return s && s.running && !isDone(s); }
+  function isPaused(s) { return !!(s && s.paused && !s.running); }
+  // A timer holds the controls while it runs or is paused. A pause older than an hour is ignored so nobody stays locked out.
+  function holding(s) { return activeRun(s) || (isPaused(s) && now() - (s.updatedAt || 0) < 3600000); }
+  function mine(s) { return !!(s && s.owner && myId && s.owner === myId); }
+
+  /* ---- shake, flash and notification ---- */
+  function shake() {
+    shakerEl.classList.remove("shake");
+    void shakerEl.offsetWidth;            // restart the animation
+    shakerEl.classList.add("shake");
+  }
+  function shakeAt(delaysMs) { delaysMs.forEach(function (d) { setTimeout(shake, d); }); }
+  function greenFlash() {
+    document.body.classList.remove("go"); void document.body.offsetWidth; document.body.classList.add("go");
+    clearTimeout(goTimer); goTimer = setTimeout(function () { document.body.classList.remove("go"); }, 1000);
+    nudge();                                   // same soft two-note sound as the halfway point
+  }
+  // Notice boxes stay exactly as long as the orange flash lasts (0.7s x 3 = 2.1s).
+  function showBanner(text, red) {
+    bannerEl.textContent = text;
+    bannerEl.classList.toggle("red", !!red);
+    bannerEl.hidden = false;
+    clearTimeout(bannerTimer); bannerTimer = setTimeout(function () { bannerEl.hidden = true; }, 2100);
+  }
+  function notify(text) {
+    showBanner(text, false);
+    document.body.classList.remove("flash"); void document.body.offsetWidth; document.body.classList.add("flash");
+    clearTimeout(flashTimer); flashTimer = setTimeout(function () { document.body.classList.remove("flash"); }, 2100);
+  }
+
+  /* ---- sounds ---- */
+  function audio() {
+    try {
+      if (!ctx) {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        // iPhones and iPads can pause audio again (backgrounding, calls). Show the tap reminder whenever that happens.
+        ctx.onstatechange = function () { unlocked = ctx.state === "running"; setHint(); };
+      }
+      if (ctx.state !== "running") { var r = ctx.resume(); if (r && r.catch) r.catch(function () {}); }
+    } catch (e) { ctx = null; }
+    return ctx;
+  }
+  // Nudge: two soft, short notes that step up (E5 then A5), like a gentle marimba tap. Quiet and friendly.
+  function nudge() {
+    shakeAt([0, 170]);
+    var c = audio(); if (!c) return;
+    var t = c.currentTime;
+    [659.25, 880].forEach(function (hz, i) {
+      var s = t + i * 0.17;
+      [[1, 0.2], [2, 0.04]].forEach(function (p) {
+        var o = c.createOscillator(), g = c.createGain();
+        o.type = "sine"; o.frequency.value = hz * p[0];
+        g.gain.setValueAtTime(0.0001, s);
+        g.gain.exponentialRampToValueAtTime(p[1], s + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, s + 0.55);
+        o.connect(g); g.connect(c.destination);
+        o.start(s); o.stop(s + 0.6);
+      });
+    });
+  }
+  // Soft bell: a rising C major arpeggio, each note a sine with two quiet overtones and a long fade.
+  function chime() {
+    var notes = [523.25, 659.25, 783.99, 1046.5];
+    shakeAt(notes.map(function (_, i) { return i * 350; }));
+    var c = audio(); if (!c) return;
+    var t = c.currentTime;
+    notes.forEach(function (hz, i) {
+      var s = t + i * 0.35;
+      [[1, 0.25], [2, 0.08], [3, 0.03]].forEach(function (p) {
+        var o = c.createOscillator(), g = c.createGain();
+        o.type = "sine"; o.frequency.value = hz * p[0];
+        g.gain.setValueAtTime(0.0001, s);
+        g.gain.exponentialRampToValueAtTime(p[1], s + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, s + 1.8);
+        o.connect(g); g.connect(c.destination);
+        o.start(s); o.stop(s + 1.9);
+      });
+    });
+  }
+  function startAlarm() { chime(); }   // rings once when time is up
+  function stopAlarm() {}
+
+  // Browsers only allow sound after a tap, click or key press. iPhones and iPads only accept "click" and "touchend"
+  // (not "touchstart" or "pointerdown"), so those are the ones used. The first tap anywhere switches sound on.
+  var GESTURES = ["click", "touchend", "pointerup", "keydown"];
+  var keepAlive = null, confirmed = false;
+  function silentWavUrl() {                      // a tenth of a second of silence
+    var n = 800, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+    function str(o, t) { for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); }
+    str(0, "RIFF"); v.setUint32(4, 36 + n, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+    v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, "data"); v.setUint32(40, n, true);
+    for (var i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  }
+  function playbackMode() {
+    // Without this, the iPhone/iPad silent switch (or Control Center mute) also mutes the timer sounds.
+    try { if (navigator.audioSession) { navigator.audioSession.type = "playback"; return; } } catch (e) {}
+    // Older iOS: a silent looping <audio> element does the same job.
+    try {
+      if (!keepAlive) { keepAlive = new Audio(silentWavUrl()); keepAlive.loop = true; keepAlive.setAttribute("playsinline", ""); }
+      var p = keepAlive.play(); if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+  function confirmTone() {                        // one soft note so you can hear that sound is working
+    var c = audio(); if (!c) return;
+    var t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = "sine"; o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.45);
+  }
+  function unlock() {
+    var c = audio();                               // created and resumed inside the tap
+    playbackMode();
+    holdScreen();
+    if (!c) return;
+    try {                                          // a silent blip: older iOS needs a sound started inside the tap
+      var src = c.createBufferSource(); src.buffer = c.createBuffer(1, 1, 22050); src.connect(c.destination); src.start(0);
+    } catch (e) {}
+    var check = function () {
+      if (c.state === "running") {
+        unlocked = true; setHint();
+        if (!confirmed) { confirmed = true; confirmTone(); }
+      }
+    };
+    var r = c.resume(); if (r && r.then) r.then(check, function () {});
+    check();
+  }
+  GESTURES.forEach(function (ev) { document.addEventListener(ev, unlock, true); });
+
+  // Keep the screen on while the page is open, so a tablet doesn't lock and miss the alarm.
+  var wake = null;
+  function holdScreen() {
+    if (!navigator.wakeLock || wake || document.visibilityState !== "visible") return;
+    navigator.wakeLock.request("screen").then(function (l) {
+      wake = l; l.addEventListener("release", function () { wake = null; });
+    }).catch(function () {});
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") { holdScreen(); if (ctx && ctx.state !== "running") audio(); }
+  });
+  holdScreen();
+
+  /* Nudge sound, flash and notice at the halfway point and when one minute is left (once each per run). */
+  function cues(s, rem) {
+    var d = s.durationMs, mid = d / 2, list = [];
+    var together = d > 60000 && Math.abs(mid - 60000) <= 2000;
+    list.push({ id: "mid", at: mid, text: together ? "Half way there · 1 min left" : "Half way there" });
+    if (d > 60000 && !together) list.push({ id: "min", at: 60000, text: "1 min left" });
+    list.forEach(function (q) {
+      var k = (s.runId || s.endAt) + ":" + q.id;
+      if (cued[k] || rem > q.at) return;
+      cued[k] = true;
+      if (q.at - rem < 3000) { notify(q.text); nudge(); }   // stay quiet for cues that passed long ago (late joiners)
+    });
+  }
+
+  /* ---- showing the shared timer ---- */
+  // Only the sound reminder is ever shown, and only until the first tap.
+  function setHint() {
+    hintEl.textContent = unlocked ? "" : SOUND_HINT;
+    hintEl.hidden = unlocked;
+  }
+  // While a timer runs or is paused, the starter sees only Pause and Stop; everyone else sees no controls at all.
+  function updateControls() {
+    var hold = holding(state);
+    controlsEl.hidden = !state || !ready || !canWrite || (hold && !mine(state));
+    setBox.hidden = !!hold || redScreen(state);       // no pickers while the screen is red
+    pauseBtn.hidden = !(hold && mine(state));
+  }
+  // Size the digits: 80% of the page width, but small enough that the timer and the controls under it
+  // both fit on screen without scrolling (the timer stays centered, so the same room is kept above it).
+  var bottomEl = document.querySelector(".bottom");
+  var fitLen = -1;
+  function reserveBelow() {
+    var h = 0, n = 0;
+    Array.prototype.forEach.call(bottomEl.children, function (c) { if (!c.hidden && c.offsetHeight > 0) { h += c.offsetHeight; n++; } });
+    h += 24 * Math.max(0, n - 1);
+    return h ? 56 + h + 16 : 40;           // 56 = gap under the digits (room for the Paused / Time is up label)
+  }
+  function bottomHeight() {
+    var h = 0, n = 0;
+    Array.prototype.forEach.call(bottomEl.children, function (c) { if (!c.hidden && c.offsetHeight > 0) { h += c.offsetHeight; n++; } });
+    return h + 24 * Math.max(0, n - 1);
+  }
+  function desiredFont(widthPerPx) {
+    var byWidth = Math.min(window.innerWidth * 0.8, displayEl.clientWidth - 32) / widthPerPx;
+    var H = window.innerHeight, bh = bottomHeight();
+    var centered = H - 64 - 2 * reserveBelow() - 48;                            // timer dead center, controls hang below
+    var grouped = H - 64 - (bh ? bh + 28 : 40) - 48;                            // timer and controls centered together
+    var compact = Math.min(byWidth, centered) < 0.75 * Math.min(byWidth, grouped);
+    document.body.classList.toggle("compact", compact);
+    return Math.max(20, Math.min(byWidth, compact ? grouped : centered));
+  }
+  function fit() {
+    if (!curKey) return;
+    timeEl.style.fontSize = "100px";
+    var w = timeEl.getBoundingClientRect().width;
+    if (w > 0) timeEl.style.fontSize = desiredFont(w / 100) + "px";
+    fitLen = timeEl.textContent.length;
+  }
+  // Re-check often: the web font can arrive after the first fit, the phone can rotate, controls can appear or hide.
+  function fitIfNeeded() {
+    if (!curKey) return;
+    var fs = parseFloat(timeEl.style.fontSize) || 0, w = timeEl.getBoundingClientRect().width;
+    if (!fs || !w) { fit(); return; }
+    var d = desiredFont(w / fs);
+    if (Math.abs(d - fs) / d > 0.01) timeEl.style.fontSize = d + "px";
+  }
+  window.addEventListener("resize", fit);
+  window.addEventListener("orientationchange", function () { setTimeout(fit, 200); });
+  window.addEventListener("load", fit);
+  if (document.fonts) {
+    if (document.fonts.ready) document.fonts.ready.then(fit);
+    if (document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", fit);
+  }
+  if (window.ResizeObserver) new ResizeObserver(fitIfNeeded).observe(displayEl);
+  function render() {
+    if (!curKey) return;
+    if (timeEl.textContent.length !== fitLen) fit(); else fitIfNeeded();
+    if (!state) {
+      stationsEl.hidden = true;
+      document.body.classList.remove("done", "idle");
+      timeEl.textContent = "--:--";
+      if (connected) statusEl.textContent = "Timer not found";   // deleted, or a wrong link
+      else statusEl.textContent = errMsg || "Searching for timers";   // still asking Firebase
+      setHint(); updateControls();
+      return;
+    }
+    stationsEl.hidden = false; renderStations(roundOf(state));
+    var rem = remaining(state), done = isDone(state), active = activeRun(state), paused = isPaused(state), hold = holding(state);
+    timeEl.textContent = fmt(rem);
+    if (timeEl.textContent.length !== fitLen) fit();
+    // The red "Time is up" screen stays for 30 seconds, then the page goes back to just the pickers.
+    var shown = redScreen(state);
+    document.body.classList.toggle("done", shown);
+    if (shown) {
+      document.body.classList.remove("flash");
+      if (!doneShown) { doneShown = true; showBanner("Time is up", true); }   // shown once, then it goes away; the page stays red
+    } else if (doneShown) { bannerEl.hidden = true; doneShown = false; }
+    statusEl.textContent = paused ? "Paused" : "";
+    var idle = !hold && !shown;                        // the big clock only shows once a timer has started
+    if (document.body.classList.contains("idle") !== idle) {
+      document.body.classList.toggle("idle", idle);
+      if (idle) document.body.classList.remove("compact"); else fit();
+    }
+
+    goBtn.textContent = hold ? "Stop" : (shown ? "Start again" : "Start");
+    pauseBtn.textContent = paused ? "Resume" : "Pause";
+    goBtn.disabled = pending > 0 || (hold && !mine(state));   // also off while a change is being sent
+    pauseBtn.disabled = pending > 0;
+    minEl.disabled = secEl.disabled = hold;
+    setHint(); updateControls();
+    minEl.refresh(); secEl.refresh();
+
+    // Green flash when a timer starts or resumes. It shows on every device, so everyone knows it really started.
+    if (state.running && pending === 0 && state.updatedAt && state.updatedAt !== flashedFor) {
+      flashedFor = state.updatedAt;
+      if (now() - state.updatedAt < 4000) greenFlash();
+    }
+
+    if (active) cues(state, rem);
+    if (done) {
+      if (alarmedFor !== state.endAt) {
+        alarmedFor = state.endAt;
+        if (now() - state.endAt < 8000) startAlarm();
+      }
+    } else { stopAlarm(); }
+    if (!active && !done) { document.body.classList.remove("flash"); bannerEl.hidden = true; }
+    if (!state.running) document.body.classList.remove("go");
+
+    if (state.durationMs !== syncedDuration && !minEl.isBusy() && !secEl.isBusy()) {
+      syncedDuration = state.durationMs;
+      var total = Math.round(state.durationMs / 1000);
+      minEl.value = Math.floor(total / 60);
+      var s = total % 60; secEl.value = String([0, 15, 30, 45].indexOf(s) >= 0 ? s : 0);
+    }
+  }
+  setInterval(render, 250);
+
+
+  /* ---- changing the shared timer (one write at a time) ---- */
+  // The screen updates at once. The gray "Syncing" box shows only if the server takes longer than a moment to confirm.
+  function beginSync() {
+    pending++; render();
+    if (pending === 1) {
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(function () {
+        if (pending > 0) { clearTimeout(syncMsgTimer); syncEl.textContent = "Syncing"; syncEl.hidden = false; }
+      }, 200);
+    }
+  }
+  function endSync() {
+    pending = Math.max(0, pending - 1); render();
+    if (pending === 0) { clearTimeout(syncTimer); syncEl.hidden = true; }
+  }
+  function syncFailed() {
+    syncEl.textContent = "Couldn't sync";
+    syncEl.hidden = false;
+    clearTimeout(syncMsgTimer);
+    syncMsgTimer = setTimeout(function () { if (pending === 0) syncEl.hidden = true; }, 4000);
+  }
+  function save(next) {
+    var g = gen;
+    beginSync();           // first, so the screen does not treat the unconfirmed start as a finished one
+    state = next; render();
+    set(timerRef, next).then(function () {
+      if (g !== gen) return;                      // the person already left this timer
+      if (next.running) { flashedFor = next.updatedAt; greenFlash(); }   // the server confirmed the start
+      endSync();
+    }).catch(function (e) {
+      if (g !== gen) return;
+      endSync(); syncFailed();
+      console.error("Timer write refused:", e && e.code, e && e.message);   // the live listener puts the real state back
+    });
+  }
+  // Every write carries the same fields. updatedAt is server time; runId stays the same through pause and resume.
+  function timerDoc(o) {
+    return { name: state.name, createdBy: state.createdBy, createdAt: state.createdAt, round: roundOf(state), durationMs: o.durationMs, endAt: o.endAt || 0, running: !!o.running, paused: !!o.paused,
+             remainingMs: o.remainingMs, owner: o.owner || "", runId: o.runId || 0, updatedAt: now() };
+  }
+  function duration() {
+    var m = Math.max(1, Math.min(60, parseInt(minEl.value, 10) || 1));
+    return (m * 60 + parseInt(secEl.value, 10)) * 1000;
+  }
+  function onSetting() {
+    clearTimeout(debounce);
+    debounce = setTimeout(function () {
+      if (!state || holding(state)) return;
+      var d = duration(); syncedDuration = d;
+      save(timerDoc({ durationMs: d, remainingMs: d }));
+    }, 400);
+  }
+  minEl.addEventListener("change", onSetting);
+  secEl.addEventListener("change", onSetting);
+
+  goBtn.addEventListener("click", function () {
+    if (!timerRef || !myId || pending > 0 || !state) return;
+    clearTimeout(debounce);
+    if (holding(state)) {
+      if (!mine(state)) return;                       // only the person who started it can stop it
+      save(timerDoc({ durationMs: state.durationMs, remainingMs: state.durationMs }));
+    } else {
+      var d = duration(); if (d <= 0) return;
+      syncedDuration = d;
+      save(timerDoc({ durationMs: d, endAt: now() + d, running: true, remainingMs: d, owner: myId, runId: now() }));
+    }
+  });
+
+  pauseBtn.addEventListener("click", function () {
+    if (!timerRef || !myId || pending > 0 || !holding(state) || !mine(state)) return;
+    if (isPaused(state)) {
+      save(timerDoc({ durationMs: state.durationMs, endAt: now() + state.remainingMs, running: true,
+                      remainingMs: state.remainingMs, owner: myId, runId: state.runId }));
+    } else {
+      save(timerDoc({ durationMs: state.durationMs, remainingMs: Math.max(0, state.endAt - now()), paused: true,
+                      owner: myId, runId: state.runId }));
+    }
+  });
+
+  /* ---- homepage: list, search, create, delete ---- */
+  var NAME_RE = /^[A-Za-z0-9]+([ -][A-Za-z0-9]+)*$/;
+  function typed() { return searchEl.value.replace(/\s+/g, " ").trim(); }
+  function keyOf(n) { return n.toLowerCase().replace(/ /g, "-"); }   // "Math Quiz" and "math-quiz" count as the same name
+  // Fuzzy match: 0 = starts with it, 1 = contains it, 2 = letters appear in order (skipping some), 9 = no match.
+  function score(name, q) {
+    if (!q) return 0;
+    var a = name.toLowerCase(), b = q.replace(/[ -]/g, "");
+    if (a.indexOf(q) === 0) return 0;
+    if (a.indexOf(q) > 0) return 1;
+    var c = a.replace(/[ -]/g, ""), i = 0;
+    for (var j = 0; j < c.length && i < b.length; j++) if (c[j] === b[i]) i++;
+    return i === b.length ? 2 : 9;
+  }
+  function say(t) { msgEl.textContent = t || ""; }
+  function validTimer(d) { return !!(d && typeof d.durationMs === "number" && typeof d.name === "string"); }
+  function renderHome() {
+    if (curKey) return;
+    var q = typed().toLowerCase();
+    var rows = Object.keys(timers || {}).filter(function (k) { return validTimer(timers[k]) && score(timers[k].name, q) < 9; })
+      .sort(function (a, b) {
+        var d = score(timers[a].name, q) - score(timers[b].name, q);
+        return d || (timers[a].name.toLowerCase() < timers[b].name.toLowerCase() ? -1 : 1);
+      })
+      .map(function (k) {
+        var t = timers[k];
+        return { k: k, name: t.name, tag: activeRun(t) ? "Running" : (isPaused(t) ? "Paused" : ""), del: !!(myId && t.createdBy === myId) };
+      });
+    emptyEl.textContent = timers === null ? (errMsg || "Searching for timers") : (rows.length ? "" : (q ? "No timers match" : "No timers yet"));
+    var n = typed(), can = !!n && timers !== null && NAME_RE.test(n) && n.length <= 40 && !timers[keyOf(n)];
+    createBtn.hidden = !can;
+    if (can) createBtn.textContent = "Create \u201c" + n + "\u201d";
+    createBtn.disabled = !ready || !myId || creating;
+    var sig = JSON.stringify(rows);
+    if (sig === lastSig) return;                  // only rebuild when something changed, so clicks are never lost
+    lastSig = sig;
+    listEl.textContent = "";
+    rows.forEach(function (r) {
+      var li = document.createElement("li"), a = document.createElement("a");
+      a.className = "name"; a.href = "#/" + r.k; a.textContent = r.name; li.appendChild(a);
+      if (r.tag) { var tg = document.createElement("span"); tg.className = "tag"; tg.textContent = r.tag; li.appendChild(tg); }
+      if (r.del) {
+        var b = document.createElement("button"); b.type = "button"; b.className = "outline"; b.textContent = "Delete";
+        b.addEventListener("click", function () {
+          if (!window.confirm("Delete \"" + r.name + "\"? This can't be undone.")) return;
+          remove(ref(db, "timers/" + r.k)).then(function () { say(""); }).catch(function () { say("Couldn't delete it."); });
+        });
+        li.appendChild(b);
+      }
+      listEl.appendChild(li);
+    });
+  }
+  setInterval(renderHome, 1000);
+  searchEl.addEventListener("input", function () {
+    var n = typed();
+    say(n && (n.length > 40 || !NAME_RE.test(n)) ? "Names can only use letters, numbers, spaces and dashes." : "");
+    renderHome();
+  });
+  createForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var name = typed();
+    if (!name || createBtn.hidden) return;
+    var key = keyOf(name);
+    if (timers && timers[key]) { say("That name is taken."); return; }
+    if (!db || !myId) return;
+    creating = true; say(""); renderHome();
+    var d = 300000;
+    set(ref(db, "timers/" + key), { name: name, createdBy: myId, createdAt: now(), round: 0, durationMs: d, endAt: 0, running: false,
+                                    paused: false, remainingMs: d, owner: "", runId: 0, updatedAt: now() })
+      .then(function () { searchEl.value = ""; say(""); })
+      .catch(function () { say("Couldn't create it. The name may be taken."); })
+      .then(function () { creating = false; renderHome(); });
+  });
+
+  /* ---- which page is showing ---- */
+  function resetTimerView() {
+    gen++;
+    state = null; connected = false; flashedFor = 0; cued = {}; alarmedFor = 0; doneShown = false; syncedDuration = -1;
+    pending = 0; clearTimeout(syncTimer); clearTimeout(syncMsgTimer); clearTimeout(bannerTimer); clearTimeout(flashTimer); clearTimeout(goTimer);
+    clearTimeout(debounce);
+    syncEl.hidden = true; bannerEl.hidden = true;
+    ["done", "flash", "go", "compact", "idle"].forEach(function (c) { document.body.classList.remove(c); });
+    timeEl.textContent = "--:--"; statusEl.textContent = ""; fitLen = -1; shownRound = -1;
+  }
+  // Links look like .../synced-timer/#/x08
+  function route() {
+    var m = /^#\/([A-Za-z0-9-]+)$/.exec(location.hash);
+    if (m) {
+      var key = m[1].toLowerCase();
+      if (curKey === key) return;
+      resetTimerView();
+      curKey = key;
+      timerRef = db ? ref(db, "timers/" + curKey) : null;
+      connected = timers !== null;
+      state = connected && validTimer(timers[curKey]) ? timers[curKey] : null;
+      homeEl.hidden = true; viewEl.hidden = false; backEl.hidden = false;
+      render(); fit();
+    } else {
+      resetTimerView();
+      curKey = null; timerRef = null; lastSig = null;
+      viewEl.hidden = true; backEl.hidden = true; homeEl.hidden = false;
+      renderHome();
+    }
+  }
+  window.addEventListener("hashchange", route);
+
+  /* ---- connect to Firebase ---- */
+  var slow = setTimeout(function () {
+    if (timers === null) { errMsg = "Can't reach the timers yet"; render(); renderHome(); }
+  }, 10000);
+
+  try {
+    var app = initializeApp(firebaseConfig);
+    db = getDatabase(app);
+    onValue(ref(db, ".info/serverTimeOffset"), function (snap) { offset = snap.val() || 0; });
+    onValue(ref(db, "timers"), function (snap) {
+      timers = snap.val() || {}; connected = true; errMsg = ""; clearTimeout(slow);
+      if (curKey) {
+        var d = timers[curKey];
+        state = validTimer(d) ? d : null;
+        timerRef = ref(db, "timers/" + curKey);
+        render();
+      } else renderHome();
+    }, function () {
+      clearTimeout(slow); errMsg = "Can't reach the timers"; render(); renderHome();
+    });
+    // Anonymous sign-in gives each browser a private ID (no login). It is how "only the starter can stop it" and
+    // "only the creator can delete it" are enforced.
+    var auth = getAuth(app);
+    signInAnonymously(auth).then(function () {
+      myId = auth.currentUser.uid; canWrite = true; ready = true; render(); renderHome();
+    }).catch(function () {
+      canWrite = false; ready = true; render(); renderHome();
+    });
+  } catch (e) {
+    clearTimeout(slow); errMsg = "Can't reach the timers"; render(); renderHome();
+  }
+  route();
+})();
+</script>
+</body>
+</html>
