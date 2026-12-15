@@ -565,7 +565,7 @@ const firebaseConfig = {
       stationsEl.hidden = true;
       document.body.classList.remove("done", "idle");
       timeEl.textContent = "--:--";
-      if (connected) statusEl.textContent = "Timer not found";   // deleted, or a wrong link
+      if (connected) statusEl.textContent = "Setting up the timer";   // deleted, or a wrong link
       else statusEl.textContent = errMsg || "Searching for timers";   // still asking Firebase
       setHint(); updateControls();
       return;
@@ -786,24 +786,25 @@ const firebaseConfig = {
     timeEl.textContent = "--:--"; statusEl.textContent = ""; fitLen = -1; shownRound = -1;
   }
   // Links look like .../synced-timer/#/x08
+  // The test page has exactly one timer. There is no list, no search, and nobody can add or delete timers here.
+  var FIXED = "stations", ensuring = false;
   function route() {
-    var m = /^#\/([A-Za-z0-9-]+)$/.exec(location.hash);
-    if (m) {
-      var key = m[1].toLowerCase();
-      if (curKey === key) return;
-      resetTimerView();
-      curKey = key;
-      timerRef = db ? ref(db, "timers/" + curKey) : null;
-      connected = timers !== null;
-      state = connected && validTimer(timers[curKey]) ? timers[curKey] : null;
-      homeEl.hidden = true; viewEl.hidden = false; backEl.hidden = false;
-      render(); fit();
-    } else {
-      resetTimerView();
-      curKey = null; timerRef = null; lastSig = null;
-      viewEl.hidden = true; backEl.hidden = true; homeEl.hidden = false;
-      renderHome();
-    }
+    if (curKey) return;
+    resetTimerView();
+    curKey = FIXED;
+    timerRef = db ? ref(db, "timers/" + FIXED) : null;
+    connected = timers !== null;
+    state = connected && validTimer(timers[FIXED]) ? timers[FIXED] : null;
+    homeEl.hidden = true; viewEl.hidden = false; backEl.hidden = true;
+    render(); fit();
+  }
+  // The first visitor ever creates the timer if it is missing.
+  function ensureTimer() {
+    if (!db || !myId || timers === null || timers[FIXED] || ensuring) return;
+    ensuring = true;
+    set(ref(db, "timers/" + FIXED), { name: "Stations", createdBy: myId, createdAt: now(), round: 0, durationMs: 300000, endAt: 0,
+                                      running: false, paused: false, remainingMs: 300000, owner: "", runId: 0, updatedAt: now() })
+      .catch(function () {}).then(function () { ensuring = false; });
   }
   window.addEventListener("hashchange", route);
 
@@ -824,6 +825,7 @@ const firebaseConfig = {
         timerRef = ref(db, "timers/" + curKey);
         render();
       } else renderHome();
+      ensureTimer();
     }, function () {
       clearTimeout(slow); errMsg = "Can't reach the timers"; render(); renderHome();
     });
@@ -831,7 +833,7 @@ const firebaseConfig = {
     // "only the creator can delete it" are enforced.
     var auth = getAuth(app);
     signInAnonymously(auth).then(function () {
-      myId = auth.currentUser.uid; canWrite = true; ready = true; render(); renderHome();
+      myId = auth.currentUser.uid; canWrite = true; ready = true; render(); renderHome(); ensureTimer();
     }).catch(function () {
       canWrite = false; ready = true; render(); renderHome();
     });
