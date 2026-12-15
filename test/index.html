@@ -216,6 +216,7 @@
     </div>
     <div class="btns">
       <button type="button" id="pause" class="outline" hidden>Pause</button>
+      <button type="button" id="newBtn" class="outline" hidden>New</button>
       <button type="button" id="go">Start</button>
     </div>
   </section>
@@ -351,7 +352,7 @@ const firebaseConfig = {
   function fmt(ms) { var s = Math.ceil(ms / 1000); return pad(Math.floor(s / 60)) + ":" + pad(s % 60); }
   function remaining(s) { return s.running ? Math.max(0, s.endAt - now()) : (s.paused ? s.remainingMs : s.durationMs); }
   function isDone(s) { return s.running && s.endAt <= now(); }
-  function redScreen(s) { return !!s && isDone(s) && now() - s.endAt < 30000; }   // "Time is up" shows for 30 seconds
+  function redScreen(s) { return !!s && isDone(s); }   // "Time is up" stays until someone presses Switch or New
   function activeRun(s) { return s && s.running && !isDone(s); }
   function isPaused(s) { return !!(s && s.paused && !s.running); }
   // A timer holds the controls while it runs or is paused. A pause older than an hour is ignored so nobody stays locked out.
@@ -520,6 +521,7 @@ const firebaseConfig = {
   function updateControls() {
     var hold = holding(state);
     controlsEl.hidden = !state || !ready || !canWrite || (hold && !mine(state));
+    $("newBtn").hidden = !redScreen(state);
     setBox.hidden = !!hold || redScreen(state);       // no pickers while the screen is red
     pauseBtn.hidden = !(hold && mine(state));
   }
@@ -586,7 +588,7 @@ const firebaseConfig = {
     var rem = remaining(state), done = isDone(state), active = activeRun(state), paused = isPaused(state), hold = holding(state);
     timeEl.textContent = fmt(rem);
     if (timeEl.textContent.length !== fitLen) fit();
-    // The red "Time is up" screen stays for 30 seconds, then the page goes back to just the pickers.
+    // The red "Time is up" screen stays until someone presses Switch (next stations) or New (start over).
     var shown = redScreen(state);
     document.body.classList.toggle("done", shown);
     if (shown) {
@@ -596,7 +598,7 @@ const firebaseConfig = {
     statusEl.textContent = paused ? "Paused" : "";
     var idle = !hold && !shown;                        // the big clock only shows once a timer has started
     rotateEl.hidden = !(idle && ready && canWrite && myId);       // switch the groups by hand, only before a timer starts
-    $("rotBack").disabled = $("rotNext").disabled = pending > 0;
+    $("rotBack").disabled = $("rotNext").disabled = $("newBtn").disabled = pending > 0;
     if (document.body.classList.contains("idle") !== idle) {
       document.body.classList.toggle("idle", idle);
       if (idle) document.body.classList.remove("compact"); else fit();
@@ -716,6 +718,13 @@ const firebaseConfig = {
   }
   $("rotBack").addEventListener("click", function () { rotate(-1); });
   $("rotNext").addEventListener("click", function () { rotate(1); });
+
+  // New: leave the rotation. Back to the pickers with the groups at their starting stations.
+  $("newBtn").addEventListener("click", function () {
+    if (!timerRef || !myId || pending > 0 || !state || !redScreen(state)) return;
+    clearTimeout(debounce);
+    save(timerDoc({ durationMs: state.durationMs, remainingMs: state.durationMs, round: 0 }));
+  });
 
   pauseBtn.addEventListener("click", function () {
     if (!timerRef || !myId || pending > 0 || !holding(state) || !mine(state)) return;
