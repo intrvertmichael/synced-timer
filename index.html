@@ -228,7 +228,7 @@ const firebaseConfig = {
   var timeEl = $("time"), statusEl = $("status"), displayEl = $("display"), controlsEl = $("controls");
   var shakerEl = $("shaker"), bannerEl = $("banner"), syncEl = $("syncing");
   var minEl = $("min"), secEl = $("sec"), goBtn = $("go"), pauseBtn = $("pause"), hintEl = $("hint"), setBox = $("setBox");
-  var MINUTES = []; for (var mi = 1; mi <= 60; mi++) MINUTES.push(mi);
+  var MINUTES = []; for (var mi = 0; mi <= 60; mi++) MINUTES.push(mi);
   makeWheel(minEl, MINUTES, 5); makeWheel(secEl, [0, 15, 30, 45], 0);
 
   // A scroll picker: buttons in a snapping column. It behaves like an input: .value, .disabled and a "change" event.
@@ -246,7 +246,13 @@ const firebaseConfig = {
       Array.prototype.forEach.call(el.children, function (c, i) { c.classList.toggle("sel", i === j); c.setAttribute("aria-selected", i === j ? "true" : "false"); });
     }
     function place() { prog = true; el.scrollTop = idx * ITEM; setTimeout(function () { prog = false; }, 250); }
-    el.refresh = function () { if (el.offsetParent && !busy && Math.abs(el.scrollTop - idx * ITEM) > 1) place(); };
+    var wasVisible = false, dirty = false;
+    // Only put the wheel back in position when it reappears (it is hidden while a timer runs) or its value was set from outside.
+    el.refresh = function () {
+      var vis = !!el.offsetParent;
+      if (vis && !busy && (!wasVisible || dirty)) { place(); dirty = false; }
+      wasVisible = vis;
+    };
     el.isBusy = function () { return busy; };
     el.addEventListener("scroll", function () {
       if (prog) return;
@@ -272,7 +278,7 @@ const firebaseConfig = {
         var n = parseInt(v, 10), best = 0;
         values.forEach(function (x, i) { if (Math.abs(x - n) < Math.abs(values[best] - n)) best = i; });
         idx = lastSent = best; mark(idx);
-        if (el.offsetParent) place();
+        if (el.offsetParent) place(); else dirty = true;
       }
     });
     Object.defineProperty(el, "disabled", {
@@ -546,7 +552,7 @@ const firebaseConfig = {
 
     goBtn.textContent = hold ? "Stop" : (shown ? "Start again" : "Start");
     pauseBtn.textContent = paused ? "Resume" : "Pause";
-    goBtn.disabled = pending > 0 || (hold && !mine(state));   // also off while a change is being sent
+    goBtn.disabled = pending > 0 || (hold && !mine(state)) || (!hold && duration() <= 0);   // 0:00 cannot be started   // also off while a change is being sent
     pauseBtn.disabled = pending > 0;
     minEl.disabled = secEl.disabled = hold;
     setHint(); updateControls();
@@ -568,7 +574,7 @@ const firebaseConfig = {
     if (!active && !done) { document.body.classList.remove("flash"); bannerEl.hidden = true; }
     if (!state.running) document.body.classList.remove("go");
 
-    if (state.durationMs !== syncedDuration && !minEl.isBusy() && !secEl.isBusy()) {
+    if (state.durationMs !== syncedDuration && !localEdit && !minEl.isBusy() && !secEl.isBusy()) {
       syncedDuration = state.durationMs;
       var total = Math.round(state.durationMs / 1000);
       minEl.value = Math.floor(total / 60);
@@ -619,12 +625,16 @@ const firebaseConfig = {
              remainingMs: o.remainingMs, owner: o.owner || "", runId: o.runId || 0, updatedAt: now() };
   }
   function duration() {
-    var m = Math.max(1, Math.min(60, parseInt(minEl.value, 10) || 1));
+    var m = Math.max(0, Math.min(60, parseInt(minEl.value, 10) || 0));
     return (m * 60 + parseInt(secEl.value, 10)) * 1000;
   }
+  var localEdit = false;
   function onSetting() {
+    localEdit = true;                           // the picker is the newest value; do not overwrite it with the older saved one
+    render();                                   // Start turns off at 0:00 right away
     clearTimeout(debounce);
     debounce = setTimeout(function () {
+      localEdit = false;
       if (!state || holding(state)) return;
       var d = duration(); syncedDuration = d;
       save(timerDoc({ durationMs: d, remainingMs: d }));
