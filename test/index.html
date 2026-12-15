@@ -148,7 +148,8 @@
 
   /* stations board: which students are at which station right now */
   .stations { width: 100%; max-width: 900px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .st { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; min-width: 0; }
+  .st { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; min-width: 0;
+         border: 2px solid var(--fg); border-radius: 16px; padding: 12px 8px; }
   .st h3 { margin: 0; font-size: .8rem; line-height: 1.25; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; }
   .st h3 span { display: block; font-weight: 400; opacity: .75; }
   .kids { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
