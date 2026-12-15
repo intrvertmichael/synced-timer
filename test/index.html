@@ -257,8 +257,8 @@ const firebaseConfig = {
     [["Khalil", "khalil"], ["Theo", "theo"], ["Bintou", "bintou"]]
   ];
   // Group g is at station (g + round) mod 3: group 1 goes 1, 2, 3; group 2 goes 2, 3, 1; group 3 goes 3, 1, 2.
-  // When time is up, the board already shows the next round, so everyone can see where to go.
-  function roundOf(s) { return ((s && s.round) || 0) + (s && isDone(s) ? 1 : 0); }
+  // The groups move on when someone presses Switch after the alarm (or the Rotate buttons before a start).
+  function roundOf(s) { return (s && s.round) || 0; }
   var stationsEl = $("stations"), rotateEl = $("rotate"), shownRound = -1;
   function renderStations(round) {
     if (round === shownRound) return;
@@ -602,7 +602,7 @@ const firebaseConfig = {
       if (idle) document.body.classList.remove("compact"); else fit();
     }
 
-    goBtn.textContent = hold ? "Stop" : (shown ? "Start again" : "Start");
+    goBtn.textContent = hold ? "Stop" : (shown ? "Switch" : "Start");
     pauseBtn.textContent = paused ? "Resume" : "Pause";
     goBtn.disabled = pending > 0 || (hold && !mine(state)) || (!hold && duration() <= 0);   // 0:00 cannot be started   // also off while a change is being sent
     pauseBtn.disabled = pending > 0;
@@ -704,7 +704,8 @@ const firebaseConfig = {
     } else {
       var d = duration(); if (d <= 0) return;
       syncedDuration = d;
-      save(timerDoc({ durationMs: d, endAt: now() + d, running: true, remainingMs: d, owner: myId, runId: now() }));
+      save(timerDoc({ durationMs: d, endAt: now() + d, running: true, remainingMs: d, owner: myId, runId: now(),
+                      round: (roundOf(state) + (redScreen(state) ? 1 : 0)) % 3 }));   // Switch: groups move on, timer restarts
     }
   });
 
