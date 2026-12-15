@@ -147,16 +147,17 @@
   .wheel.off { opacity: .5; pointer-events: none; }
 
   /* stations board: which students are at which station right now */
-  .stations { width: 100%; max-width: 900px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .controls, .rotate { max-width: 1000px; }
+  .stations { width: 100%; max-width: 1000px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .st { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; min-width: 0;
          border: 2px solid var(--fg); border-radius: 16px; padding: 12px 8px; }
-  .st h3 { margin: 0; font-size: clamp(1rem, 2.6vw, 1.7rem); line-height: 1.2; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
-  .st h3 span { display: block; font-size: .8em; font-weight: 500; opacity: .85; }
+  .st h3 { margin: 0; font-size: clamp(.85rem, 1.6vw, 1.15rem); line-height: 1.2; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; }
+  .st h3 span { display: block; font-size: .85em; font-weight: 400; opacity: .75; }
   .kids { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-  .kid { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .85rem; font-weight: 600; }
-  .rotate { width: 100%; max-width: 900px; margin: 0 auto; display: flex; gap: 12px; }
+  .kid { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: clamp(.9rem, 1.7vw, 1.2rem); font-weight: 600; }
+  .rotate { width: 100%; max-width: 1000px; margin: 0 auto; display: flex; gap: 12px; }
   .rotate button { flex: 1; min-height: 44px; padding: 8px 14px; font-size: .85rem; }
-  .kid img { width: clamp(40px, 7vw, 72px); height: clamp(40px, 7vw, 72px); border-radius: 50%; object-fit: cover; background: #fff; display: block; }
+  .kid img { width: clamp(48px, 7.5vw, 100px); height: clamp(48px, 7.5vw, 100px); border-radius: 50%; object-fit: cover; background: #fff; display: block; }
 
   /* homepage: search, create, list */
   .home { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
@@ -541,7 +542,7 @@ const firebaseConfig = {
     return h + 24 * Math.max(0, n - 1);
   }
   function desiredFont(widthPerPx) {
-    var byWidth = Math.min(window.innerWidth * 0.8, displayEl.clientWidth - 32) / widthPerPx;
+    var byWidth = Math.min(window.innerWidth * 0.6, displayEl.clientWidth - 32) / widthPerPx;
     var H = window.innerHeight, bh = bottomHeight();
     var centered = H - 64 - 2 * reserveBelow() - 48;                            // timer dead center, controls hang below
     var grouped = H - 64 - (bh ? bh + 28 : 40) - 48;                            // timer and controls centered together
